@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"monitor-remote/internal/models"
 )
@@ -37,31 +38,58 @@ func MachineStat(s models.MachineStat, now time.Time) error {
 	return timestamp(s.CollectedAt, now)
 }
 
+// ErrorLog checks a buffered error before it is sent to central.
 func ErrorLog(e models.ErrorLog, now time.Time) error {
 	if e.ID <= 0 {
 		return Invalid("error source ID must be positive")
 	}
-	app, environment := strings.TrimSpace(e.AppName), strings.TrimSpace(e.Environment)
-	if app == "" || environment == "" || strings.TrimSpace(e.Message) == "" {
-		return Invalid("application, environment, and message are required")
+	return ErrorContent(e, now)
+}
+
+// Identity checks an application and environment name, as the SDKs send them.
+func Identity(app, environment string) error {
+	app, environment = strings.TrimSpace(app), strings.TrimSpace(environment)
+	if app == "" || environment == "" {
+		return Invalid("application and environment are required")
 	}
-	if len(app) > 200 {
+	if len(app) > MaxAppNameBytes {
 		return Invalid("application exceeds 200 bytes")
 	}
-	if len(environment) > 100 {
+	if len(environment) > MaxEnvironmentBytes {
 		return Invalid("environment exceeds 100 bytes")
 	}
-	if len(e.Message) > 16384 {
+	if !validUTF8(app, environment) {
+		return Invalid("text is not valid UTF-8")
+	}
+	return nil
+}
+
+// ErrorContent checks everything in an error except its source ID: the agent
+// API applies it before an error enters the buffer, the sender before it
+// leaves, so the SDKs need no copy of these rules (ADR-0026).
+func ErrorContent(e models.ErrorLog, now time.Time) error {
+	if err := Identity(e.AppName, e.Environment); err != nil {
+		return err
+	}
+	if strings.TrimSpace(e.Message) == "" {
+		return Invalid("application, environment, and message are required")
+	}
+	if len(e.Message) > MaxMessageBytes {
 		return Invalid("message exceeds 16 KiB")
 	}
-	if e.StackTrace != nil && len(*e.StackTrace) > 65536 {
+	if e.StackTrace != nil && len(*e.StackTrace) > MaxStackTraceBytes {
 		return Invalid("stack trace exceeds 64 KiB")
 	}
-	if len(e.Metadata) > 32768 {
+	if len(e.Metadata) > MaxMetadataBytes {
 		return Invalid("metadata exceeds 32 KiB")
 	}
 	if len(e.Metadata) > 0 && !json.Valid(e.Metadata) {
 		return Invalid("metadata is not valid JSON")
+	}
+	// The contract's strings must be UTF-8: gRPC cannot marshal anything else,
+	// and the failure would block the whole batch on every retry.
+	if !validUTF8(e.Message, string(e.Metadata)) || (e.StackTrace != nil && !utf8.ValidString(*e.StackTrace)) {
+		return Invalid("text is not valid UTF-8")
 	}
 	if !ValidLevel(strings.ToUpper(strings.TrimSpace(e.Level))) {
 		return Invalid("unsupported error severity")
@@ -83,3 +111,12 @@ func timestamp(value, now time.Time) error {
 }
 
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
+func validUTF8(values ...string) bool {
+	for _, value := range values {
+		if !utf8.ValidString(value) {
+			return false
+		}
+	}
+	return true
+}

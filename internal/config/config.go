@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -12,17 +13,24 @@ import (
 )
 
 const (
-	defaultSQLitePath         = "remote-monitor.db"
+	defaultSQLitePath  = "remote-monitor.db"
+	defaultAgentSocket = "monitor-agent.sock"
+	// A Unix socket path is limited by sockaddr_un (108 bytes on Linux, 104 on
+	// macOS, including the final NUL).
+	maxSocketPathBytes        = 103
 	defaultCollectionInterval = 30 * time.Second
 	defaultStatsPostInterval  = 30 * time.Second
 	defaultErrorPostInterval  = 10 * time.Second
+	defaultAppWatchInterval   = 5 * time.Second
 )
 
 type Config struct {
-	CentralURL         string
-	HostAPIKey         string
-	DiskPath           string
-	SQLitePath         string
+	CentralURL string
+	HostAPIKey string
+	DiskPath   string
+	SQLitePath string
+	// AgentSocket is the absolute path of the agent API socket (ADR-0026).
+	AgentSocket        string
 	CollectionInterval time.Duration
 	StatsPostInterval  time.Duration
 	ErrorPostInterval  time.Duration
@@ -33,6 +41,8 @@ type Config struct {
 	BufferMaxBytes      int64
 	BufferHardMaxBytes  int64
 	BufferCheckInterval time.Duration
+	// How often the SDK-registered application instances are checked (ADR-0024).
+	AppWatchInterval time.Duration
 	// APIKeyFromEnvironment: HOST_API_KEY came from the process environment,
 	// not from .env, so SIGHUP keeps it (ADR-0011).
 	APIKeyFromEnvironment bool
@@ -100,13 +110,28 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	appWatchInterval, err := loadBoundedDuration(
+		"APP_WATCH_INTERVAL",
+		defaultAppWatchInterval,
+		time.Second,
+		time.Minute,
+	)
+	if err != nil {
+		return nil, err
+	}
+	agentSocket, err := loadAgentSocket()
+	if err != nil {
+		return nil, err
+	}
 	cfg := &Config{
 		CentralURL:         centralURL,
+		AgentSocket:        agentSocket,
 		HostAPIKey:         apiKey,
 		SQLitePath:         DatabasePath(),
 		CollectionInterval: collectionInterval,
 		StatsPostInterval:  statsPostInterval,
 		ErrorPostInterval:  errorPostInterval,
+		AppWatchInterval:   appWatchInterval,
 		DiskPath:           loadDiskPath(),
 
 		APIKeyFromEnvironment: keyFromEnvironment,
@@ -172,4 +197,21 @@ func ReloadAPIKey(envFile string, fromEnvironment bool) (string, error) {
 		return "", fmt.Errorf("HOST_API_KEY is missing from %s", envFile)
 	}
 	return key, nil
+}
+
+// loadAgentSocket reads AGENT_SOCKET, the socket of the agent API that the
+// applications' SDKs call, as an absolute path that fits a Unix socket address.
+func loadAgentSocket() (string, error) {
+	path := strings.TrimSpace(os.Getenv("AGENT_SOCKET"))
+	if path == "" {
+		path = defaultAgentSocket
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("AGENT_SOCKET: %w", err)
+	}
+	if len(abs) > maxSocketPathBytes {
+		return "", fmt.Errorf("AGENT_SOCKET must be an absolute path of at most %d bytes", maxSocketPathBytes)
+	}
+	return abs, nil
 }

@@ -8,7 +8,8 @@ to [central](../monitor-central/README.md).
 
 - Go 1.26+ and a C compiler, with **`CGO_ENABLED=1`** for SQLite.
 - A host registered in central and its API key.
-- A persistent, writable SQLite path shared with the monitored applications.
+- A persistent, writable path for the SQLite buffer (private to the agent) and
+  for the agent socket that the monitored applications use.
 
 ## Setup and run
 
@@ -25,9 +26,11 @@ Edit `.env`:
 CENTRAL_GRPC_URL=http://localhost:3334
 HOST_API_KEY=replace-with-the-key-from-central
 SQLITE_PATH=remote-monitor.db
+AGENT_SOCKET=monitor-agent.sock
 COLLECTION_INTERVAL=30s
 STATS_POST_INTERVAL=30s
 ERROR_POST_INTERVAL=10s
+APP_WATCH_INTERVAL=5s
 DISK_PATH=/
 SENT_RETENTION_DAYS=7
 CLEANUP_INTERVAL=1h
@@ -49,11 +52,14 @@ Start the agent:
 CGO_ENABLED=1 go run ./cmd/agent
 ```
 
-The agent initializes SQLite from its embedded `database/schema.sql`, collects
-a startup measurement, and starts independent collection and delivery workers.
+The agent initializes SQLite from its embedded `database/schema.sql`, opens the
+agent API socket, and starts independent workers: the agent API, collection
+(with a startup measurement), delivery, application watch, cleanup and the
+buffer limit.
 Stop it with **Ctrl+C**.
 
-To initialize only the buffer, before starting an application:
+To initialize only the buffer, without starting the agent (applications do not
+need it: they call the agent API, and wait while it is down):
 
 ```sh
 CGO_ENABLED=1 go run ./cmd/seed/main
@@ -66,6 +72,7 @@ CGO_ENABLED=1 go run ./cmd/seed/main
 | `COLLECTION_INTERVAL` | 30s | 5s–1h |
 | `STATS_POST_INTERVAL` | 30s | 5s–1h |
 | `ERROR_POST_INTERVAL` | 10s | 1s–30s |
+| `APP_WATCH_INTERVAL` | 5s | 1s–1m |
 
 Intervals are waits after completed cycles. Error delivery polls SQLite; SDK
 writes do not notify the agent. Each delivery cycle flushes its starting backlog
@@ -93,7 +100,7 @@ codes live in [monitor-api](https://github.com/ads-iscte-rg-ja/monitor-api).
   settings still need a restart.
 - Invalid individual records retain their payload and a quarantine reason taken
   from the contract's stable rejection code, never from central's message text.
-- Delivered records are cleaned after seven days by default. Set
+- Delivered records, and application instances that ended, are cleaned after seven days by default. Set
   `SENT_RETENTION_DAYS=0` to disable cleanup. Pending and quarantined records are
   never deleted by cleanup; only the buffer limit below can remove them.
 
@@ -127,10 +134,56 @@ file does not shrink; freed space is reused.
 
 ## Connect applications
 
-Use the [Go SDK](../monitor-go-sdk/README.md) or
-[hello-world example](../monitor-hello-world/README.md) with the **same SQLite
-file**. Remote and applications normally run under the same OS user to access
-the private buffer. Applications need neither the central address nor the host key.
+Applications reach the agent through its **agent API**: a local gRPC service on a
+Unix socket ([ADR-0026](https://github.com/ads-iscte-rg-ja/monitor-platform/blob/main/docs/adr/0026-grpc-local-entre-sdk-e-remote.md);
+contract `monitor.agent.v1` in [monitor-api](https://github.com/ads-iscte-rg-ja/monitor-api)).
+Use the [Go SDK](../monitor-go-sdk/README.md); the
+[hello-world example](../monitor-hello-world/README.md) shows it. Applications
+need neither the central address nor the host key, and never see the SQLite
+buffer, which is private to the agent.
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `AGENT_SOCKET` | `monitor-agent.sock` (in the working directory) | absolute path up to 103 bytes; created with mode 0660 |
+
+Access is by the socket's permissions: run applications as the agent's user or
+in its group. At start the agent replaces a socket left by a previous run, and
+refuses to start if another kind of file is at that path. An application in a
+container mounts the socket's directory.
+
+The agent API validates each record with the same rules as delivery to central
+(sizes, JSON, UTF-8, event time), so a record it accepts is always deliverable,
+and answers `INVALID_ARGUMENT` with the reason otherwise. Each instance numbers
+its records, and a resent number is acknowledged as a duplicate: a record is
+stored once.
+
+Applications that use the SDK are also watched for deaths they cannot report
+([ADR-0024](https://github.com/ads-iscte-rg-ja/monitor-platform/blob/main/docs/adr/0024-detecao-de-falhas-das-aplicacoes.md)).
+Registration records each instance, with its SDK name and version, in the
+`app_instances` table. At start and every `APP_WATCH_INTERVAL`, the agent checks
+each running instance:
+
+1. The runtime wrote its crash output to `<SQLITE_PATH>.crash/<id>.log`, the
+   file named at registration (an unrecovered panic or a fatal error): the
+   instance ends as **crashed** and a **PANIC** log `application crashed: …`
+   carries the crash output as its stack trace (`metadata.kind = "app_crash"`).
+   The file is removed once the log is queued. The directory is setgid and group
+   writable, so applications in the agent's group can create their file.
+2. The process is gone (PID absent, a zombie, or reused by another process): the
+   instance ends as **lost** with a **CRITICAL** log (`metadata.kind =
+   "app_lost"`, `reason = "process_gone"`). The PID is only checked when the
+   agent sees the application's PID namespace (not across containers).
+3. No lease renewal for three lease periods (30 s by default), counted from the
+   agent's own start at the earliest, since nobody can renew while it is down:
+   **lost**, with `reason = "lease_expired"`.
+
+The state change and the log are one transaction, so a death is reported once,
+even if the agent stops halfway. A death while the agent is stopped is found at
+its next start. These logs reach central like any other and trigger
+`error_level` alert rules. An application that ends with `Close` is not reported.
+
+The conformance suite in [monitor-platform/conformance](https://github.com/ads-iscte-rg-ja/monitor-platform/tree/main/conformance)
+runs the SDKs against a real agent.
 
 Keep this file across restarts. There are no SQLite migrations or automatic
 resets; incompatible buffers are rejected. A fresh independent buffer needs a

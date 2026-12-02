@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ func TestCollectionAndDeliveryIntervalBounds(t *testing.T) {
 		{"COLLECTION_INTERVAL", 5 * time.Second, time.Hour, 30 * time.Second, func(c *Config) time.Duration { return c.CollectionInterval }},
 		{"STATS_POST_INTERVAL", 5 * time.Second, time.Hour, 30 * time.Second, func(c *Config) time.Duration { return c.StatsPostInterval }},
 		{"ERROR_POST_INTERVAL", time.Second, 30 * time.Second, 10 * time.Second, func(c *Config) time.Duration { return c.ErrorPostInterval }},
+		{"APP_WATCH_INTERVAL", time.Second, time.Minute, 5 * time.Second, func(c *Config) time.Duration { return c.AppWatchInterval }},
 	} {
 		t.Run(setting.name, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -66,5 +68,23 @@ func TestCentralGRPCURLIsRequiredAndSecureOutsideLoopback(t *testing.T) {
 		if cfg, err := Load(); err != nil || cfg.CentralURL != value {
 			t.Fatalf("CENTRAL_GRPC_URL=%q rejected: %v", value, err)
 		}
+	}
+}
+
+func TestAgentSocketIsAnAbsolutePathThatFitsASocketAddress(t *testing.T) {
+	t.Setenv("CENTRAL_GRPC_URL", "https://central.example")
+	t.Setenv("HOST_API_KEY", "test-only-key")
+	t.Setenv("AGENT_SOCKET", "")
+	cfg, err := Load()
+	if err != nil || !filepath.IsAbs(cfg.AgentSocket) || filepath.Base(cfg.AgentSocket) != "monitor-agent.sock" {
+		t.Fatalf("default socket: %q %v", cfg.AgentSocket, err)
+	}
+	t.Setenv("AGENT_SOCKET", "/run/monitor-remote/agent.sock")
+	if cfg, err := Load(); err != nil || cfg.AgentSocket != "/run/monitor-remote/agent.sock" {
+		t.Fatalf("configured socket: %q %v", cfg.AgentSocket, err)
+	}
+	t.Setenv("AGENT_SOCKET", "/"+strings.Repeat("s", 103))
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AGENT_SOCKET") {
+		t.Fatalf("a path too long for a socket must be refused: %v", err)
 	}
 }
