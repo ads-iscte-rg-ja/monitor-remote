@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"monitor-remote/internal/models"
 )
@@ -45,23 +46,28 @@ func ErrorLog(e models.ErrorLog, now time.Time) error {
 	if app == "" || environment == "" || strings.TrimSpace(e.Message) == "" {
 		return Invalid("application, environment, and message are required")
 	}
-	if len(app) > 200 {
+	if len(app) > MaxAppNameBytes {
 		return Invalid("application exceeds 200 bytes")
 	}
-	if len(environment) > 100 {
+	if len(environment) > MaxEnvironmentBytes {
 		return Invalid("environment exceeds 100 bytes")
 	}
-	if len(e.Message) > 16384 {
+	if len(e.Message) > MaxMessageBytes {
 		return Invalid("message exceeds 16 KiB")
 	}
-	if e.StackTrace != nil && len(*e.StackTrace) > 65536 {
+	if e.StackTrace != nil && len(*e.StackTrace) > MaxStackTraceBytes {
 		return Invalid("stack trace exceeds 64 KiB")
 	}
-	if len(e.Metadata) > 32768 {
+	if len(e.Metadata) > MaxMetadataBytes {
 		return Invalid("metadata exceeds 32 KiB")
 	}
 	if len(e.Metadata) > 0 && !json.Valid(e.Metadata) {
 		return Invalid("metadata is not valid JSON")
+	}
+	// The contract's strings must be UTF-8: gRPC cannot marshal anything else,
+	// and the failure would block the whole batch on every retry.
+	if !validUTF8(app, environment, e.Message, string(e.Metadata)) || (e.StackTrace != nil && !utf8.ValidString(*e.StackTrace)) {
+		return Invalid("text is not valid UTF-8")
 	}
 	if !ValidLevel(strings.ToUpper(strings.TrimSpace(e.Level))) {
 		return Invalid("unsupported error severity")
@@ -83,3 +89,12 @@ func timestamp(value, now time.Time) error {
 }
 
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
+func validUTF8(values ...string) bool {
+	for _, value := range values {
+		if !utf8.ValidString(value) {
+			return false
+		}
+	}
+	return true
+}

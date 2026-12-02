@@ -5,10 +5,12 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
 
+	"monitor-remote/internal/appwatch"
 	"monitor-remote/internal/bufferlimit"
 	"monitor-remote/internal/collect"
 	"monitor-remote/internal/config"
@@ -44,6 +46,13 @@ func main() {
 
 	queueRepository := repository.NewQueueRepository(db)
 
+	// The SDK names crash output files after the absolute buffer path (ADR-0024).
+	bufferPath, err := filepath.Abs(cfg.SQLitePath)
+	if err != nil {
+		logger.Fatalf("resolve SQLite path: %v", err)
+	}
+	appWatcher := appwatch.New(queueRepository, bufferPath, appwatch.SystemProcesses(), logger.Printf)
+
 	machineCollector := collect.NewMachineStatusCollector(
 		cfg.DiskPath,
 	)
@@ -71,10 +80,11 @@ func main() {
 	defer stop()
 
 	logger.Printf(
-		"agent started; collection interval=%s; stats post interval=%s; error post interval=%s; buffer limits=%d/%d MiB",
+		"agent started; collection interval=%s; stats post interval=%s; error post interval=%s; app watch interval=%s; buffer limits=%d/%d MiB",
 		cfg.CollectionInterval,
 		cfg.StatsPostInterval,
 		cfg.ErrorPostInterval,
+		cfg.AppWatchInterval,
 		cfg.BufferMaxBytes>>20,
 		cfg.BufferHardMaxBytes>>20,
 	)
@@ -122,6 +132,7 @@ func main() {
 			deliverySender.RunErrorLogs(ctx, cfg.ErrorPostInterval, func(err error) { logger.Printf("error delivery: %v", err) })
 		},
 		func() { runCleanup(ctx, cfg, queueRepository, logger) },
+		func() { appwatch.Run(ctx, appWatcher, cfg.AppWatchInterval) },
 		func() { reloadOnSIGHUP(ctx, cfg, deliverySender) },
 		func() {
 			limits := repository.BufferLimits{Soft: cfg.BufferMaxBytes, Hard: cfg.BufferHardMaxBytes}
@@ -147,7 +158,9 @@ func runCleanup(ctx context.Context, cfg *config.Config, repo *repository.QueueR
 			return
 		case <-ticker.C:
 			cleanupCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			removed, err := repo.CleanupDelivered(cleanupCtx, cfg.SentRetentionDays, cfg.CleanupBatchSize, time.Now().UTC())
+			now := time.Now().UTC()
+			removed, err := repo.CleanupDelivered(cleanupCtx, cfg.SentRetentionDays, cfg.CleanupBatchSize, now)
+			ended, endedErr := repo.CleanupEndedInstances(cleanupCtx, cfg.SentRetentionDays, cfg.CleanupBatchSize, now)
 			cancel()
 			if ctx.Err() != nil {
 				return
@@ -156,6 +169,11 @@ func runCleanup(ctx context.Context, cfg *config.Config, repo *repository.QueueR
 				logger.Printf("delivered-record cleanup: %v", err)
 			} else if removed > 0 {
 				logger.Printf("delivered-record cleanup: removed=%d", removed)
+			}
+			if endedErr != nil {
+				logger.Printf("ended-instance cleanup: %v", endedErr)
+			} else if ended > 0 {
+				logger.Printf("ended-instance cleanup: removed=%d", ended)
 			}
 		}
 	}

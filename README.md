@@ -28,6 +28,7 @@ SQLITE_PATH=remote-monitor.db
 COLLECTION_INTERVAL=30s
 STATS_POST_INTERVAL=30s
 ERROR_POST_INTERVAL=10s
+APP_WATCH_INTERVAL=5s
 DISK_PATH=/
 SENT_RETENTION_DAYS=7
 CLEANUP_INTERVAL=1h
@@ -66,6 +67,7 @@ CGO_ENABLED=1 go run ./cmd/seed/main
 | `COLLECTION_INTERVAL` | 30s | 5s–1h |
 | `STATS_POST_INTERVAL` | 30s | 5s–1h |
 | `ERROR_POST_INTERVAL` | 10s | 1s–30s |
+| `APP_WATCH_INTERVAL` | 5s | 1s–1m |
 
 Intervals are waits after completed cycles. Error delivery polls SQLite; SDK
 writes do not notify the agent. Each delivery cycle flushes its starting backlog
@@ -93,7 +95,7 @@ codes live in [monitor-api](https://github.com/ads-iscte-rg-ja/monitor-api).
   settings still need a restart.
 - Invalid individual records retain their payload and a quarantine reason taken
   from the contract's stable rejection code, never from central's message text.
-- Delivered records are cleaned after seven days by default. Set
+- Delivered records, and application instances that ended, are cleaned after seven days by default. Set
   `SENT_RETENTION_DAYS=0` to disable cleanup. Pending and quarantined records are
   never deleted by cleanup; only the buffer limit below can remove them.
 
@@ -131,6 +133,28 @@ Use the [Go SDK](../monitor-go-sdk/README.md) or
 [hello-world example](../monitor-hello-world/README.md) with the **same SQLite
 file**. Remote and applications normally run under the same OS user to access
 the private buffer. Applications need neither the central address nor the host key.
+
+Applications that use `monitorsdk.Open` are also watched for deaths they
+cannot report ([ADR-0024](https://github.com/ads-iscte-rg-ja/monitor-platform/blob/main/docs/adr/0024-detecao-de-falhas-das-aplicacoes.md)).
+At start and every `APP_WATCH_INTERVAL`, the agent checks each running instance
+in the `app_instances` table:
+
+1. The runtime wrote its crash output to `<SQLITE_PATH>.crash/<id>.log` (an
+   unrecovered panic or a fatal error): the instance ends as **crashed** and a
+   **PANIC** log `application crashed: …` carries the crash output as its stack
+   trace (`metadata.kind = "app_crash"`). The file is removed once the log is
+   queued.
+2. The process is gone (PID absent, a zombie, or reused by another process): the
+   instance ends as **lost** with a **CRITICAL** log (`metadata.kind =
+   "app_lost"`, `reason = "process_gone"`). The PID is only checked when the
+   agent sees the application's PID namespace (not across containers).
+3. No lease renewal for three lease periods (30 s by default): **lost**, with
+   `reason = "lease_expired"`.
+
+The state change and the log are one transaction, so a death is reported once,
+even if the agent stops halfway. A death while the agent is stopped is found at
+its next start. These logs reach central like any other and trigger
+`error_level` alert rules. An application that ends with `Close` is not reported.
 
 Keep this file across restarts. There are no SQLite migrations or automatic
 resets; incompatible buffers are rejected. A fresh independent buffer needs a

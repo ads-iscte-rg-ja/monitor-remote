@@ -100,3 +100,36 @@ func TestSQLiteOptionsSurviveReplacementConnections(t *testing.T) {
 		t.Fatalf("journal_mode=%s err=%v", mode, err)
 	}
 }
+
+// A buffer from before ADR-0024 gains app_instances when remote opens it, with
+// its pending records intact: the table is additive, so no migration is needed.
+func TestBufferWithoutAppInstancesGainsTheTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "buffer.db")
+	db, err := database.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &models.ErrorLog{AppName: "app", Environment: "test", Level: "ERROR", Message: "pending before the upgrade"}
+	if err := repository.NewQueueRepository(db).SaveErrorLog(context.Background(), entry); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TABLE app_instances"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := database.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	instances, err := repository.NewQueueRepository(reopened).RunningInstances(context.Background())
+	if err != nil || len(instances) != 0 {
+		t.Fatalf("app_instances not created: instances=%v err=%v", instances, err)
+	}
+	pending, err := repository.NewQueueRepository(reopened).ListPendingErrorLogs(context.Background(), 10)
+	if err != nil || len(pending) != 1 || pending[0].ErrorLog.ID != entry.ID {
+		t.Fatalf("pending record lost: %v %v", pending, err)
+	}
+}

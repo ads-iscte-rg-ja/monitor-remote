@@ -23,6 +23,7 @@ func TestCollectionAndDeliveryIntervalBounds(t *testing.T) {
 		{"COLLECTION_INTERVAL", 5 * time.Second, time.Hour, 30 * time.Second, func(c *Config) time.Duration { return c.CollectionInterval }},
 		{"STATS_POST_INTERVAL", 5 * time.Second, time.Hour, 30 * time.Second, func(c *Config) time.Duration { return c.StatsPostInterval }},
 		{"ERROR_POST_INTERVAL", time.Second, 30 * time.Second, 10 * time.Second, func(c *Config) time.Duration { return c.ErrorPostInterval }},
+		{"APP_WATCH_INTERVAL", time.Second, time.Minute, 5 * time.Second, func(c *Config) time.Duration { return c.AppWatchInterval }},
 	} {
 		t.Run(setting.name, func(t *testing.T) {
 			for _, tc := range []struct {

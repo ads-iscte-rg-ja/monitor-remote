@@ -101,15 +101,6 @@ func (r *QueueRepository) SaveErrorLog(
 		return fmt.Errorf("error log is required")
 	}
 
-	if errorLog.CreatedAt.IsZero() {
-		errorLog.CreatedAt = time.Now().UTC()
-	}
-
-	metadata := errorLog.Metadata
-	if len(metadata) == 0 {
-		metadata = []byte("{}")
-	}
-
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf(
@@ -118,6 +109,32 @@ func (r *QueueRepository) SaveErrorLog(
 		)
 	}
 	defer tx.Rollback()
+
+	if err := insertErrorLog(ctx, tx, errorLog); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf(
+			"commit error log transaction: %w",
+			err,
+		)
+	}
+
+	return nil
+}
+
+// insertErrorLog writes the log and its delivery entry in tx, so both are
+// committed together or not at all.
+func insertErrorLog(ctx context.Context, tx *sql.Tx, errorLog *models.ErrorLog) error {
+	if errorLog.CreatedAt.IsZero() {
+		errorLog.CreatedAt = time.Now().UTC()
+	}
+
+	metadata := errorLog.Metadata
+	if len(metadata) == 0 {
+		metadata = []byte("{}")
+	}
 
 	result, err := tx.ExecContext(
 		ctx,
@@ -151,23 +168,12 @@ func (r *QueueRepository) SaveErrorLog(
 		return fmt.Errorf("read error log ID: %w", err)
 	}
 
-	if err := insertDeliveryStatus(
+	return insertDeliveryStatus(
 		ctx,
 		tx,
 		models.RecordTypeErrorLog,
 		errorLog.ID,
-	); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf(
-			"commit error log transaction: %w",
-			err,
-		)
-	}
-
-	return nil
+	)
 }
 
 func insertDeliveryStatus(

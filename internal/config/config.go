@@ -16,6 +16,7 @@ const (
 	defaultCollectionInterval = 30 * time.Second
 	defaultStatsPostInterval  = 30 * time.Second
 	defaultErrorPostInterval  = 10 * time.Second
+	defaultAppWatchInterval   = 5 * time.Second
 )
 
 type Config struct {
@@ -33,6 +34,8 @@ type Config struct {
 	BufferMaxBytes      int64
 	BufferHardMaxBytes  int64
 	BufferCheckInterval time.Duration
+	// How often the SDK-registered application instances are checked (ADR-0024).
+	AppWatchInterval time.Duration
 	// APIKeyFromEnvironment: HOST_API_KEY came from the process environment,
 	// not from .env, so SIGHUP keeps it (ADR-0011).
 	APIKeyFromEnvironment bool
@@ -100,6 +103,15 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	appWatchInterval, err := loadBoundedDuration(
+		"APP_WATCH_INTERVAL",
+		defaultAppWatchInterval,
+		time.Second,
+		time.Minute,
+	)
+	if err != nil {
+		return nil, err
+	}
 	cfg := &Config{
 		CentralURL:         centralURL,
 		HostAPIKey:         apiKey,
@@ -107,6 +119,7 @@ func Load() (*Config, error) {
 		CollectionInterval: collectionInterval,
 		StatsPostInterval:  statsPostInterval,
 		ErrorPostInterval:  errorPostInterval,
+		AppWatchInterval:   appWatchInterval,
 		DiskPath:           loadDiskPath(),
 
 		APIKeyFromEnvironment: keyFromEnvironment,
