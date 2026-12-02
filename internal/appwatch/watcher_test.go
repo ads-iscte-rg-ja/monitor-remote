@@ -76,6 +76,7 @@ func newWatcher(t *testing.T, store *fakeStore, processes Processes) (*Watcher, 
 	var out logs
 	w := New(store, filepath.Join(t.TempDir(), "buffer.db"), processes, out.printf)
 	w.now = func() time.Time { return now }
+	w.started = started // the agent has been up since the instances started
 	return w, &out
 }
 
@@ -351,4 +352,37 @@ func TestCrashOutputWithInvalidUTF8BecomesAValidRecord(t *testing.T) {
 		t.Fatalf("message: %q", event.Message)
 	}
 	validEvent(t, event)
+}
+
+// While the agent was stopped nobody could renew: after its restart, every
+// instance has three leases to renew before it counts as lost.
+func TestAnAgentRestartIsNotMistakenForLostInstances(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		upFor      time.Duration
+		liveness   Liveness
+		wantReason string
+	}{
+		{"just restarted, process not visible", 5 * time.Second, Unknown, ""},
+		{"up for three leases without a renewal", 31 * time.Second, Unknown, "lease_expired"},
+		{"just restarted, process gone", 5 * time.Second, Gone, "process_gone"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := &fakeStore{instances: []models.AppInstance{instance(1, time.Hour)}}
+			w, _ := newWatcher(t, store, fixedProcesses{1: test.liveness})
+			w.started = now.Add(-test.upFor)
+			if err := w.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if test.wantReason == "" {
+				if len(store.ends) != 0 {
+					t.Fatalf("an instance was ended because the agent was down: %+v", store.ends)
+				}
+				return
+			}
+			if len(store.ends) != 1 || eventMeta(t, store.ends[0].Event).Reason != test.wantReason {
+				t.Fatalf("want %s, got %+v", test.wantReason, store.ends)
+			}
+		})
+	}
 }

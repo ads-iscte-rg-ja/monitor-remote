@@ -41,12 +41,16 @@ type Watcher struct {
 	processes Processes
 	now       func() time.Time
 	logf      func(string, ...any)
+	// started is when this agent started: while it was stopped nobody could
+	// renew a lease, so a lease is never older than the agent.
+	started time.Time
 }
 
 // New watches the instances in the buffer at bufferPath (an absolute path, as
 // the SDK sees it), with processes as the view of this host.
 func New(store Store, bufferPath string, processes Processes, logf func(string, ...any)) *Watcher {
-	return &Watcher{store: store, crashDir: CrashDir(bufferPath), processes: processes, now: time.Now, logf: logf}
+	return &Watcher{store: store, crashDir: CrashDir(bufferPath), processes: processes, now: time.Now, logf: logf,
+		started: time.Now().UTC()}
 }
 
 // Run checks at start, which finds the instances that died while the agent was
@@ -88,7 +92,14 @@ func (w *Watcher) check(ctx context.Context, instance models.AppInstance, now ti
 	path := crashFile(w.crashDir, instance.ID)
 	crashed, readErr := readCrash(path)
 	liveness := w.processes.Liveness(instance)
-	leaseExpired := now.Sub(instance.LastBeatAt) > leaseMisses*instance.Lease
+	// Measured from the later of the last renewal and this agent's start: after
+	// a restart of the agent, every instance gets three leases to renew before
+	// it counts as lost. A gone process is still detected at once.
+	leaseFrom := instance.LastBeatAt
+	if w.started.After(leaseFrom) {
+		leaseFrom = w.started
+	}
+	leaseExpired := now.Sub(leaseFrom) > leaseMisses*instance.Lease
 	if crashed.output != "" && crashComplete(crashed, liveness, leaseExpired, now) {
 		return w.end(ctx, path, models.InstanceEnd{
 			Instance: instance, State: models.InstanceCrashed, EndedAt: now, Event: crashEvent(instance, crashed, now),

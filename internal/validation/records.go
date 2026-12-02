@@ -38,19 +38,41 @@ func MachineStat(s models.MachineStat, now time.Time) error {
 	return timestamp(s.CollectedAt, now)
 }
 
+// ErrorLog checks a buffered error before it is sent to central.
 func ErrorLog(e models.ErrorLog, now time.Time) error {
 	if e.ID <= 0 {
 		return Invalid("error source ID must be positive")
 	}
-	app, environment := strings.TrimSpace(e.AppName), strings.TrimSpace(e.Environment)
-	if app == "" || environment == "" || strings.TrimSpace(e.Message) == "" {
-		return Invalid("application, environment, and message are required")
+	return ErrorContent(e, now)
+}
+
+// Identity checks an application and environment name, as the SDKs send them.
+func Identity(app, environment string) error {
+	app, environment = strings.TrimSpace(app), strings.TrimSpace(environment)
+	if app == "" || environment == "" {
+		return Invalid("application and environment are required")
 	}
 	if len(app) > MaxAppNameBytes {
 		return Invalid("application exceeds 200 bytes")
 	}
 	if len(environment) > MaxEnvironmentBytes {
 		return Invalid("environment exceeds 100 bytes")
+	}
+	if !validUTF8(app, environment) {
+		return Invalid("text is not valid UTF-8")
+	}
+	return nil
+}
+
+// ErrorContent checks everything in an error except its source ID: the agent
+// API applies it before an error enters the buffer, the sender before it
+// leaves, so the SDKs need no copy of these rules (ADR-0026).
+func ErrorContent(e models.ErrorLog, now time.Time) error {
+	if err := Identity(e.AppName, e.Environment); err != nil {
+		return err
+	}
+	if strings.TrimSpace(e.Message) == "" {
+		return Invalid("application, environment, and message are required")
 	}
 	if len(e.Message) > MaxMessageBytes {
 		return Invalid("message exceeds 16 KiB")
@@ -66,7 +88,7 @@ func ErrorLog(e models.ErrorLog, now time.Time) error {
 	}
 	// The contract's strings must be UTF-8: gRPC cannot marshal anything else,
 	// and the failure would block the whole batch on every retry.
-	if !validUTF8(app, environment, e.Message, string(e.Metadata)) || (e.StackTrace != nil && !utf8.ValidString(*e.StackTrace)) {
+	if !validUTF8(e.Message, string(e.Metadata)) || (e.StackTrace != nil && !utf8.ValidString(*e.StackTrace)) {
 		return Invalid("text is not valid UTF-8")
 	}
 	if !ValidLevel(strings.ToUpper(strings.TrimSpace(e.Level))) {

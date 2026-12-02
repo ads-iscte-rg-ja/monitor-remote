@@ -17,6 +17,7 @@ func TestErrorValidationRejectsUnsendableRecordsWithoutChangingThem(t *testing.T
 		func(e *models.ErrorLog) { e.Message = strings.Repeat("x", 16385) },
 		func(e *models.ErrorLog) { e.AppName = strings.Repeat("a", 201) },
 		func(e *models.ErrorLog) { e.Environment = "" },
+		func(e *models.ErrorLog) { e.Message = "  " },
 		func(e *models.ErrorLog) { e.CreatedAt = now.Add(time.Hour) },
 		func(e *models.ErrorLog) { e.CreatedAt = time.Time{} },
 		func(e *models.ErrorLog) { e.Metadata = json.RawMessage(`{"broken"`) },

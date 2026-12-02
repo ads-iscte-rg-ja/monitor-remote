@@ -58,12 +58,14 @@ CREATE TABLE IF NOT EXISTS buffer_drops (
     last_dropped_at TEXT NOT NULL
 );
 
--- Application instances registered by the SDK (ADR-0024). The SDK inserts the row
--- and renews last_beat_at every lease_seconds; remote's appwatch ends a running
--- instance as 'crashed' (the runtime wrote <buffer path>.crash/<id>.log) or 'lost'
--- (process gone, or no renewal for 3 leases). 'stopped' is a clean Close.
--- process_start_ticks and pid_namespace come from /proc on Linux and let remote
--- check the PID only when it sees the same PID namespace (NULL elsewhere).
+-- Application instances registered by the SDKs through the agent API (ADR-0024,
+-- ADR-0026). Register inserts the row; Renew moves last_beat_at; appwatch ends a
+-- running instance as 'crashed' (the runtime wrote its crash output file) or
+-- 'lost' (process gone, or no renewal for 3 leases); Close sets 'stopped'.
+-- process_start_ticks and pid_namespace come from the client's /proc on Linux and
+-- let remote check the PID only within the same PID namespace (NULL elsewhere).
+-- last_sequence is the last log sequence accepted from the instance: a resent log
+-- whose sequence is not greater is a duplicate (exactly-once delivery).
 CREATE TABLE IF NOT EXISTS app_instances (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     app_name TEXT NOT NULL,
@@ -71,9 +73,12 @@ CREATE TABLE IF NOT EXISTS app_instances (
     pid INTEGER NOT NULL CHECK(pid > 0),
     process_start_ticks INTEGER,
     pid_namespace TEXT,
+    sdk_name TEXT NOT NULL,
+    sdk_version TEXT NOT NULL,
     lease_seconds INTEGER NOT NULL CHECK(lease_seconds BETWEEN 1 AND 300),
     started_at TEXT NOT NULL,
     last_beat_at TEXT NOT NULL,
+    last_sequence INTEGER NOT NULL DEFAULT 0 CHECK(last_sequence >= 0),
     state TEXT NOT NULL DEFAULT 'running' CHECK(state IN ('running', 'stopped', 'crashed', 'lost')),
     ended_at TEXT,
     CHECK((state = 'running') = (ended_at IS NULL))

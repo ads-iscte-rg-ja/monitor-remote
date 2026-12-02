@@ -28,8 +28,8 @@ func TestACrashIsReportedOnceThroughTheBuffer(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	beat := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err := db.Exec(`INSERT INTO app_instances(app_name,environment,pid,lease_seconds,started_at,last_beat_at)
-		VALUES('api','prod',4242,10,?,?)`, beat, beat); err != nil {
+	if _, err := db.Exec(`INSERT INTO app_instances(app_name,environment,pid,sdk_name,sdk_version,lease_seconds,started_at,last_beat_at)
+		VALUES('api','prod',4242,'go','0.3.0',10,?,?)`, beat, beat); err != nil {
 		t.Fatal(err)
 	}
 	crashFile := filepath.Join(appwatch.CrashDir(path), "1.log")

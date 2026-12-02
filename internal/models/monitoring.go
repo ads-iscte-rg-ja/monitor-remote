@@ -54,8 +54,9 @@ type BufferStatus struct {
 	DroppedByKind           map[string]int64
 }
 
-// AppInstance is an application registered by the SDK for failure detection
-// (ADR-0024). ProcessStartTicks and PIDNamespace are nil where /proc is absent.
+// AppInstance is an application registered by an SDK through the agent API for
+// failure detection (ADR-0024, ADR-0026). ProcessStartTicks and PIDNamespace
+// are nil where /proc is absent; SDKName and SDKVersion identify the client.
 type AppInstance struct {
 	ID                int64
 	AppName           string
@@ -63,6 +64,8 @@ type AppInstance struct {
 	PID               int
 	ProcessStartTicks *int64
 	PIDNamespace      *string
+	SDKName           string
+	SDKVersion        string
 	Lease             time.Duration
 	StartedAt         time.Time
 	LastBeatAt        time.Time
@@ -71,6 +74,7 @@ type AppInstance struct {
 // States of an application instance; only a running one is watched.
 const (
 	InstanceRunning = "running"
+	InstanceStopped = "stopped"
 	InstanceCrashed = "crashed"
 	InstanceLost    = "lost"
 )

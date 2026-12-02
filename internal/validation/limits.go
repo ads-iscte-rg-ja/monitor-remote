@@ -1,8 +1,9 @@
 package validation
 
-// Limits of an error log, in bytes. The SDKs check the same values before
-// writing a record (ADR-0015): a test in each SDK reads them from this file, so
-// a record the SDK accepts is never quarantined here for its size.
+// Limits of an error log, in bytes: the agent API refuses a record above them
+// before it enters the buffer, and the sender quarantines one that is already
+// there. The agent contract (monitor-api agent.proto) states the same values;
+// the SDKs do not repeat them (ADR-0026).
 const (
 	MaxAppNameBytes     = 200
 	MaxEnvironmentBytes = 100
