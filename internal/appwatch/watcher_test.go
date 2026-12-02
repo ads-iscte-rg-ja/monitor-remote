@@ -322,15 +322,18 @@ func TestRunChecksAtStartAndStopsWithTheContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	store := &fakeStore{listErr: errors.New("disk I/O error")}
-	w, out := newWatcher(t, store, fixedProcesses{})
+	w, _ := newWatcher(t, store, fixedProcesses{})
+	logged := make(chan string, 1)
+	w.logf = func(format string, args ...any) { logged <- fmt.Sprintf(format, args...) }
 	done := make(chan struct{})
 	go func() { Run(ctx, w, time.Hour); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(out.all(), "application watch: disk I/O error") {
-		if time.Now().After(deadline) {
-			t.Fatal("the first check did not run at start")
+	select {
+	case line := <-logged:
+		if !strings.Contains(line, "application watch: disk I/O error") {
+			t.Fatalf("unexpected log line %q", line)
 		}
-		time.Sleep(time.Millisecond)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first check did not run at start")
 	}
 	cancel()
 	select {
