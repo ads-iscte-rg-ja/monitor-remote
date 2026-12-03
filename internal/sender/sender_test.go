@@ -422,3 +422,24 @@ func TestInvalidUTF8IsQuarantinedInsteadOfBlockingDelivery(t *testing.T) {
 		t.Fatalf("sent=%d quarantined=%d, want 1 each", sent, quarantined)
 	}
 }
+
+// A record central's PostgreSQL cannot store failed the whole batch there as
+// Internal, retried forever: now it is quarantined and the rest goes.
+func TestUnstorableTextIsQuarantinedInsteadOfBlockingDelivery(t *testing.T) {
+	repo, count := openRepo(t, "nul.db")
+	saveError(t, repo, &models.ErrorLog{AppName: "app", Environment: "test", Level: "ERROR", Message: "bad \x00 byte"})
+	saveError(t, repo, &models.ErrorLog{AppName: "app", Environment: "test", Level: "ERROR", Message: "failure",
+		Metadata: []byte(`{"k":"\u0000"}`)})
+	saveError(t, repo, nil)
+	central := &requeststest.Central{Errors: func(r *ingestv1.IngestErrorsRequest) (*ingestv1.IngestErrorsResponse, error) {
+		return requeststest.AckErrors(r, len(r.GetErrors())), nil
+	}}
+	s := New(repo, requeststest.Start(t, central, "test-key"))
+	if err := s.SendPendingErrorLogs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if sent, quarantined := count("SELECT COUNT(*) FROM delivery_status WHERE sent_at IS NOT NULL"),
+		count("SELECT COUNT(*) FROM delivery_status WHERE quarantine_reason IS NOT NULL"); sent != 1 || quarantined != 2 {
+		t.Fatalf("sent=%d quarantined=%d, want 1 and 2", sent, quarantined)
+	}
+}

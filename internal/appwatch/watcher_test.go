@@ -357,6 +357,21 @@ func TestCrashOutputWithInvalidUTF8BecomesAValidRecord(t *testing.T) {
 	validEvent(t, event)
 }
 
+// Central's database refuses NUL in text: left in, it would block delivery.
+func TestCrashOutputWithNULBecomesAValidRecord(t *testing.T) {
+	store := &fakeStore{instances: []models.AppInstance{instance(1, time.Second)}}
+	w, _ := newWatcher(t, store, fixedProcesses{1: Gone})
+	writeCrash(t, w, 1, "panic: bad \x00 value\n\ngoroutine 1 [running]:\n\x00\n", 0)
+	if err := w.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	event := store.ends[0].Event
+	if event.Message != "application crashed: panic: bad ? value" || strings.ContainsRune(*event.StackTrace, 0) {
+		t.Fatalf("message %q, stack %q", event.Message, *event.StackTrace)
+	}
+	validEvent(t, event)
+}
+
 // While the agent was stopped nobody could renew: after its restart, every
 // instance has three leases to renew before it counts as lost.
 func TestAnAgentRestartIsNotMistakenForLostInstances(t *testing.T) {

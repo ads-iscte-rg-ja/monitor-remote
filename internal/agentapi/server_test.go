@@ -171,6 +171,7 @@ func TestRegisterRefusesInvalidRequests(t *testing.T) {
 	}{
 		{"missing app", func(r *agentv1.RegisterRequest) { r.AppName = " " }},
 		{"environment too long", func(r *agentv1.RegisterRequest) { r.Environment = strings.Repeat("e", 101) }},
+		{"NUL in app", func(r *agentv1.RegisterRequest) { r.AppName = "api\x00" }},
 		{"no process", func(r *agentv1.RegisterRequest) { r.Process = nil }},
 		{"lease too short", func(r *agentv1.RegisterRequest) { r.LeaseSeconds = 0 }},
 		{"lease too long", func(r *agentv1.RegisterRequest) { r.LeaseSeconds = 301 }},
@@ -253,6 +254,8 @@ func TestLogRefusesWhatCouldNeverBeDelivered(t *testing.T) {
 		{"message too long", func(r *agentv1.LogRequest) { r.Message = strings.Repeat("x", 16385) }},
 		{"stack trace too long", func(r *agentv1.LogRequest) { r.StackTrace = &long }},
 		{"metadata not JSON", func(r *agentv1.LogRequest) { r.MetadataJson = "{" }},
+		{"NUL in message", func(r *agentv1.LogRequest) { r.Message = "boom\x00" }},
+		{"NUL escape in metadata", func(r *agentv1.LogRequest) { r.MetadataJson = `{"k":"\u0000"}` }},
 		{"metadata too long", func(r *agentv1.LogRequest) { r.MetadataJson = `"` + strings.Repeat("m", 32767) + `"` }},
 		{"event in the future", func(r *agentv1.LogRequest) { r.CreatedAt = timestamppb.New(time.Now().Add(time.Hour)) }},
 		{"event time out of range", func(r *agentv1.LogRequest) { r.CreatedAt = &timestamppb.Timestamp{Seconds: -1 << 62} }},
