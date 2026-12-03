@@ -7,9 +7,16 @@ import (
 
 // Central stores the text of an error as PostgreSQL text and its metadata as
 // jsonb, and both refuse values that Go and protobuf accept. Central's insert
-// then fails as an internal error, which the sender retries forever, so one
-// such record would block every error queued behind it. These checks keep it
-// out of the batch: the agent API refuses it, and the sender quarantines it.
+// then fails as an internal error, which the remote retries forever, so one
+// such record would block every error queued behind it. Both sides check it
+// first and refuse it as an invalid record: the remote's agent API answers
+// INVALID_ARGUMENT and its sender quarantines it, and central's ingestion
+// rejects it as a record error.
+//
+// This file is the same in monitor-remote (internal/validation) and
+// monitor-central (internal/services), apart from the package clause, so the
+// two sides cannot disagree on a record: monitor-platform's conformance
+// workflow compares them (job regras-texto).
 
 // Limits of PostgreSQL's numeric type, which holds the numbers of a jsonb
 // value: digits before and after the decimal point, written without exponent.
