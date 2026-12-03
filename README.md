@@ -152,8 +152,10 @@ refuses to start if another kind of file is at that path. An application in a
 container mounts the socket's directory.
 
 The agent API validates each record with the same rules as delivery to central
-(sizes, JSON, UTF-8, event time), so a record it accepts is always deliverable,
-and answers `INVALID_ARGUMENT` with the reason otherwise. Each instance numbers
+(sizes, JSON, UTF-8, event time, and what central's PostgreSQL can store: no NUL
+character, and in the metadata no `\u0000`, no unpaired UTF-16 surrogate and no
+number outside `numeric`), so a record it accepts is always deliverable, and
+answers `INVALID_ARGUMENT` with the reason otherwise. Each instance numbers
 its records, and a resent number is acknowledged as a duplicate: a record is
 stored once.
 

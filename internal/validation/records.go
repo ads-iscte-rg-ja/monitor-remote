@@ -61,6 +61,9 @@ func Identity(app, environment string) error {
 	if !validUTF8(app, environment) {
 		return Invalid("text is not valid UTF-8")
 	}
+	if hasNUL(app, environment) {
+		return Invalid("text contains a NUL character")
+	}
 	return nil
 }
 
@@ -86,10 +89,8 @@ func ErrorContent(e models.ErrorLog, now time.Time) error {
 	if len(e.Metadata) > 0 && !json.Valid(e.Metadata) {
 		return Invalid("metadata is not valid JSON")
 	}
-	// The contract's strings must be UTF-8: gRPC cannot marshal anything else,
-	// and the failure would block the whole batch on every retry.
-	if !validUTF8(e.Message, string(e.Metadata)) || (e.StackTrace != nil && !utf8.ValidString(*e.StackTrace)) {
-		return Invalid("text is not valid UTF-8")
+	if err := sendableText(e); err != nil {
+		return err
 	}
 	if !ValidLevel(strings.ToUpper(strings.TrimSpace(e.Level))) {
 		return Invalid("unsupported error severity")
@@ -111,6 +112,26 @@ func timestamp(value, now time.Time) error {
 }
 
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
+
+// sendableText checks that the text of e can travel and be stored: gRPC
+// marshals only UTF-8, and central's PostgreSQL refuses NUL and some JSON
+// (storable.go). Either failure would block the whole batch on every retry.
+func sendableText(e models.ErrorLog) error {
+	stack := ""
+	if e.StackTrace != nil {
+		stack = *e.StackTrace
+	}
+	if !validUTF8(e.Message, stack, string(e.Metadata)) {
+		return Invalid("text is not valid UTF-8")
+	}
+	if hasNUL(e.Message, stack) {
+		return Invalid("text contains a NUL character")
+	}
+	if problem := storableJSON(e.Metadata); problem != "" {
+		return Invalid(problem)
+	}
+	return nil
+}
 
 func validUTF8(values ...string) bool {
 	for _, value := range values {

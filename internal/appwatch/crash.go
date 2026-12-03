@@ -62,9 +62,10 @@ func readCrash(path string) (crash, error) {
 	if len(content) > limit {
 		content, result.incomplete = content[:limit], true
 	}
-	// A panic value may carry any bytes; the record must be UTF-8 (validation).
-	// "?" replaces each invalid run with one byte, so the size never grows.
-	result.output = strings.ToValidUTF8(string(content), "?")
+	// A panic value may carry any bytes; the record must be UTF-8 without NUL
+	// (validation). "?" replaces each invalid run, and each NUL, with one byte,
+	// so the size never grows.
+	result.output = strings.ReplaceAll(strings.ToValidUTF8(string(content), "?"), "\x00", "?")
 	if result.incomplete {
 		result.output += truncated
 	}
