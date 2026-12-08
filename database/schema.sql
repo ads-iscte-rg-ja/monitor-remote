@@ -51,7 +51,7 @@ CREATE INDEX IF NOT EXISTS idx_delivery_status_quarantined
     ON delivery_status(id) WHERE quarantine_reason IS NOT NULL;
 
 -- Records dropped by the buffer limit, per log level or 'machine_stat'. Updated in
--- the same transaction as the deletion; counters only grow (reported by D17).
+-- the same transaction as the deletion; counters only grow (reported to central, ADR-0010).
 CREATE TABLE IF NOT EXISTS buffer_drops (
     kind TEXT PRIMARY KEY CHECK(kind IN ('INFO', 'WARN', 'ERROR', 'CRITICAL', 'PANIC', 'machine_stat')),
     dropped INTEGER NOT NULL CHECK(dropped >= 0),

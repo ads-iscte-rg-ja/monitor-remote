@@ -17,6 +17,6 @@ jobs:
   go:
     uses: ads-iscte-rg-ja/monitor-platform/.github/workflows/go-ci.yml@v1
     with:
-      # false durante a medição de baseline (iteração 0); true depois.
+      # false: o lint e o quality gate do Sonar só reportam; true: bloqueiam o PR (TE1).
       lint-blocking: false
     secrets: inherit
